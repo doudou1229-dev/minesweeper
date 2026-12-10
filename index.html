@@ -1,0 +1,351 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>扫雷</title>
+<style>
+  :root { --size: 30px; }              /* 格子大小，改这里即可 */
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 28px 8px; min-height: 100vh;
+    background: #008080;               /* 经典桌面绿 */
+    display: flex; justify-content: center; align-items: flex-start;
+    font-family: "Microsoft YaHei", Tahoma, Arial, sans-serif;
+    -webkit-user-select: none; user-select: none;
+  }
+  @media (max-width: 520px) { :root { --size: 26px; } }
+
+  .window {
+    background: #c0c0c0; padding: 4px;
+    border-top: 2px solid #fff; border-left: 2px solid #fff;
+    border-right: 2px solid #404040; border-bottom: 2px solid #404040;
+    box-shadow: 3px 3px 10px rgba(0,0,0,.45);
+  }
+  .titlebar {
+    background: linear-gradient(90deg, #000080, #1084d0);
+    color: #fff; font-size: 13px; padding: 3px 8px; margin-bottom: 4px;
+  }
+  .levels { display: flex; gap: 4px; margin-bottom: 4px; }
+  .levels button {
+    flex: 1; padding: 4px 0; font-size: 13px; cursor: pointer;
+    background: #c0c0c0; font-family: inherit;
+    border-top: 2px solid #fff; border-left: 2px solid #fff;
+    border-right: 2px solid #808080; border-bottom: 2px solid #808080;
+  }
+  .levels button.on {
+    border-top: 2px solid #808080; border-left: 2px solid #808080;
+    border-right: 2px solid #fff; border-bottom: 2px solid #fff;
+    background: #b0b0b0;
+  }
+
+  /* 顶部计分板 */
+  .panel {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 5px 7px; margin-bottom: 6px;
+    border-top: 2px solid #808080; border-left: 2px solid #808080;
+    border-right: 2px solid #fff;   border-bottom: 2px solid #fff;
+  }
+  .led {
+    background: #000; color: #f00; font-family: Consolas, monospace;
+    font-size: 26px; font-weight: bold; letter-spacing: 2px;
+    padding: 0 5px; min-width: 3.4em; text-align: right;
+    border-top: 2px solid #808080; border-left: 2px solid #808080;
+    border-right: 2px solid #fff;  border-bottom: 2px solid #fff;
+  }
+  #face {
+    width: 38px; height: 38px; font-size: 20px; cursor: pointer; line-height: 1;
+    background: #c0c0c0;
+    border-top: 2px solid #fff; border-left: 2px solid #fff;
+    border-right: 2px solid #808080; border-bottom: 2px solid #808080;
+  }
+  #face:active {
+    border-top: 2px solid #808080; border-left: 2px solid #808080;
+    border-right: 2px solid #fff;  border-bottom: 2px solid #fff;
+  }
+
+  /* 棋盘 */
+  .board {
+    display: grid;
+    border-top: 3px solid #808080; border-left: 3px solid #808080;
+    border-right: 3px solid #fff;  border-bottom: 3px solid #fff;
+  }
+  .cell {
+    width: var(--size); height: var(--size);
+    display: flex; align-items: center; justify-content: center;
+    font-size: calc(var(--size) * .58); font-weight: bold; cursor: pointer;
+    background: #c0c0c0;
+    border-top: 2px solid #fff; border-left: 2px solid #fff;
+    border-right: 2px solid #808080; border-bottom: 2px solid #808080;
+  }
+  .cell.open {
+    background: #dedede; border: 1px solid #9e9e9e; cursor: default;
+  }
+  .cell.open.boom { background: #ff4d4f; }
+  .n1{color:#0000ff}.n2{color:#008000}.n3{color:#ff0000}.n4{color:#000080}
+  .n5{color:#800000}.n6{color:#008080}.n7{color:#000}.n8{color:#808080}
+
+  .status { font-size: 12px; color: #333; text-align: center; margin-top: 6px; }
+</style>
+</head>
+<body>
+
+<div class="window">
+  <div class="titlebar">扫雷</div>
+
+  <div class="levels">
+    <button class="lv on" data-lv="easy">初级</button>
+    <button class="lv" data-lv="middle">中级</button>
+    <button class="lv" data-lv="hard">高级</button>
+  </div>
+
+  <div class="panel">
+    <div class="led" id="mines">010</div>
+    <button id="face">🙂</button>
+    <div class="led" id="time">000</div>
+  </div>
+
+  <div class="board" id="board"></div>
+  <div class="status" id="status">左键翻开 · 右键插旗 · 双击数字快速翻开周围</div>
+</div>
+
+<script>
+/* ---------------- 配置 ---------------- */
+const LEVELS = {
+  easy:   { rows: 9,  cols: 9,  mines: 10 },   // 初级（默认）
+  middle: { rows: 16, cols: 16, mines: 40 },
+  hard:   { rows: 16, cols: 30, mines: 99 }
+};
+let level = 'easy';
+let ROWS, COLS, MINES;
+
+/* ---------------- 状态 ---------------- */
+let cells = [], gameOver, won, firstClick, flagCount, openCount;
+let seconds = 0, timerId = null, exploded = -1, wrong = new Set();
+
+const boardEl  = document.getElementById('board');
+const faceEl   = document.getElementById('face');
+const minesEl  = document.getElementById('mines');
+const timeEl   = document.getElementById('time');
+const statusEl = document.getElementById('status');
+
+const id = (r, c) => r * COLS + c;
+
+function eachNeighbor(r, c, fn) {
+  for (let dr = -1; dr <= 1; dr++)
+    for (let dc = -1; dc <= 1; dc++) {
+      if (!dr && !dc) continue;
+      const nr = r + dr, nc = c + dc;
+      if (nr >= 0 && nr < ROWS && nc >= 0 && nc < COLS) fn(nr, nc);
+    }
+}
+
+/* ---------------- 开局 ---------------- */
+function newGame(key) {
+  if (key) level = key;
+  const cfg = LEVELS[level];
+  ROWS = cfg.rows; COLS = cfg.cols; MINES = cfg.mines;
+
+  document.querySelectorAll('.lv').forEach(b => b.classList.toggle('on', b.dataset.lv === level));
+
+  boardEl.style.gridTemplateColumns = `repeat(${COLS}, var(--size))`;
+  boardEl.innerHTML = '';
+  cells = [];
+  for (let r = 0; r < ROWS; r++)
+    for (let c = 0; c < COLS; c++) {
+      const el = document.createElement('div');
+      el.className = 'cell';
+      bindEvents(el, r, c);
+      boardEl.appendChild(el);
+      cells.push({ r, c, mine: false, revealed: false, flagged: false, count: 0, el });
+    }
+
+  gameOver = false; won = false; firstClick = true;
+  flagCount = 0; openCount = 0; exploded = -1; wrong.clear();
+  seconds = 0; clearInterval(timerId); timerId = null;
+
+  faceEl.textContent = '🙂';
+  timeEl.textContent = '000';
+  updateCounter();
+  statusEl.textContent = '左键翻开 · 右键插旗 · 双击数字快速翻开周围';
+}
+
+/* ---------------- 布雷（第一次点击后才布，保证首点安全） ---------------- */
+function placeMines(sr, sc) {
+  const safe = new Set([id(sr, sc)]);
+  eachNeighbor(sr, sc, (r, c) => safe.add(id(r, c)));
+
+  let pool = [];
+  for (let i = 0; i < ROWS * COLS; i++) if (!safe.has(i)) pool.push(i);
+  if (pool.length < MINES) {                      // 棋盘太小时只保护点击格
+    pool = [];
+    for (let i = 0; i < ROWS * COLS; i++) if (i !== id(sr, sc)) pool.push(i);
+  }
+  for (let i = pool.length - 1; i > 0; i--) {     // 洗牌
+    const j = Math.floor(Math.random() * (i + 1));
+    [pool[i], pool[j]] = [pool[j], pool[i]];
+  }
+  pool.slice(0, MINES).forEach(i => cells[i].mine = true);
+
+  cells.forEach(cell => {
+    let n = 0;
+    eachNeighbor(cell.r, cell.c, (r, c) => { if (cells[id(r, c)].mine) n++; });
+    cell.count = n;
+  });
+}
+
+/* ---------------- 操作 ---------------- */
+function openCell(r, c) {
+  if (gameOver) return;
+  const cell = cells[id(r, c)];
+  if (cell.revealed || cell.flagged) return;
+
+  if (firstClick) { placeMines(r, c); firstClick = false; startTimer(); }
+
+  if (cell.mine) { exploded = id(r, c); endGame(false); return; }
+  flood(r, c);
+  checkWin();
+}
+
+function flood(r, c) {                              // 空白格连锁展开
+  const stack = [[r, c]];
+  while (stack.length) {
+    const [cr, cc] = stack.pop();
+    const cell = cells[id(cr, cc)];
+    if (cell.revealed || cell.flagged) continue;
+    cell.revealed = true; openCount++; paint(cr, cc);
+    if (cell.count === 0)
+      eachNeighbor(cr, cc, (nr, nc) => {
+        if (!cells[id(nr, nc)].revealed) stack.push([nr, nc]);
+      });
+  }
+}
+
+function toggleFlag(r, c) {
+  if (gameOver) return;
+  const cell = cells[id(r, c)];
+  if (cell.revealed) return;
+  cell.flagged = !cell.flagged;
+  flagCount += cell.flagged ? 1 : -1;
+  paint(r, c); updateCounter();
+}
+
+function chord(r, c) {                              // 双击数字：周围旗数够了就一次翻开
+  if (gameOver) return;
+  const cell = cells[id(r, c)];
+  if (!cell.revealed || cell.count === 0) return;
+  const around = []; let f = 0;
+  eachNeighbor(r, c, (nr, nc) => {
+    around.push([nr, nc]);
+    if (cells[id(nr, nc)].flagged) f++;
+  });
+  if (f !== cell.count) return;
+  for (const [nr, nc] of around) {
+    const n = cells[id(nr, nc)];
+    if (n.revealed || n.flagged) continue;
+    if (n.mine) { exploded = id(nr, nc); endGame(false); return; }
+    flood(nr, nc);
+  }
+  checkWin();
+}
+
+function checkWin() {
+  if (openCount !== ROWS * COLS - MINES) return;
+  cells.forEach(cell => {
+    if (cell.mine && !cell.flagged) { cell.flagged = true; flagCount++; paint(cell.r, cell.c); }
+  });
+  endGame(true);
+}
+
+function endGame(win) {
+  gameOver = true; won = win;
+  clearInterval(timerId);
+  if (win) {
+    faceEl.textContent = '😎';
+    statusEl.textContent = '🎉 恭喜通关！点笑脸再来一局';
+  } else {
+    faceEl.textContent = '😵';
+    statusEl.textContent = '💥 踩到雷了，点笑脸再来一局';
+    cells.forEach(cell => {
+      if (cell.mine && !cell.flagged) paint(cell.r, cell.c, true);
+      else if (cell.flagged && !cell.mine) { wrong.add(id(cell.r, cell.c)); paint(cell.r, cell.c); }
+    });
+  }
+  updateCounter();
+}
+
+/* ---------------- 绘制 ---------------- */
+function paint(r, c, showMine = false) {
+  const cell = cells[id(r, c)], el = cell.el;
+  el.className = 'cell';
+  el.textContent = '';
+
+  if (wrong.has(id(r, c))) { el.textContent = '❌'; return; }
+
+  if (cell.revealed || showMine) {
+    el.classList.add('open');
+    if (cell.mine) {
+      el.textContent = '💣';
+      if (id(r, c) === exploded) el.classList.add('boom');
+    } else if (cell.count) {
+      el.textContent = cell.count;
+      el.classList.add('n' + cell.count);
+    }
+  } else if (cell.flagged) {
+    el.textContent = '🚩';
+  }
+}
+
+function updateCounter() {
+  const left = MINES - flagCount;
+  minesEl.textContent = left < 0 ? '-' + String(-left).padStart(2, '0')
+                                 : String(left).padStart(3, '0');
+}
+
+function startTimer() {
+  clearInterval(timerId);
+  timerId = setInterval(() => {
+    seconds = Math.min(seconds + 1, 999);
+    timeEl.textContent = String(seconds).padStart(3, '0');
+  }, 1000);
+}
+
+/* ---------------- 事件（鼠标 + 触屏） ---------------- */
+let pressTimer = null, longPress = false, lastTap = 0, lastTapId = -1;
+
+function bindEvents(el, r, c) {
+  el.addEventListener('mousedown', e => {
+    if (e.button === 1) { e.preventDefault(); chord(r, c); return; }   // 中键 = 双击
+    if (e.button !== 0) return;
+    const cell = cells[id(r, c)];
+    if (!gameOver && !cell.revealed && !cell.flagged) faceEl.textContent = '😮';
+  });
+  el.addEventListener('mouseup', e => { if (e.button === 0) openCell(r, c); });
+  el.addEventListener('contextmenu', e => { e.preventDefault(); toggleFlag(r, c); }); // 右键插旗
+  el.addEventListener('dblclick', e => { e.preventDefault(); chord(r, c); });
+
+  /* 手机：点按翻开，长按插旗，连点两下 = 双击 */
+  el.addEventListener('touchstart', () => {
+    longPress = false;
+    pressTimer = setTimeout(() => { longPress = true; toggleFlag(r, c); }, 450);
+  }, { passive: true });
+  el.addEventListener('touchmove', () => clearTimeout(pressTimer), { passive: true });
+  el.addEventListener('touchend', e => {
+    clearTimeout(pressTimer); e.preventDefault();
+    if (longPress) return;
+    const now = Date.now(), i = id(r, c);
+    (now - lastTap < 300 && lastTapId === i) ? chord(r, c) : openCell(r, c);
+    lastTap = now; lastTapId = i;
+  });
+}
+
+window.addEventListener('mouseup', () => { if (!gameOver) faceEl.textContent = '🙂'; });
+boardEl.addEventListener('contextmenu', e => e.preventDefault());
+faceEl.addEventListener('click', () => newGame());
+document.querySelectorAll('.lv').forEach(b => b.addEventListener('click', () => newGame(b.dataset.lv)));
+document.addEventListener('keydown', e => { if (e.key === 'F2' || e.key === 'r') newGame(); });
+
+newGame('easy');
+</script>
+</body>
+</html>
